@@ -151,472 +151,747 @@ input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 </svg>
 
 <script>
-{
-// ==LOGIC==
-const RANK = ['A','2','3','4','5','6','7','8','9','10','J','Q','K'];
-const suit = c => Math.floor(c / 13), rank = c => c % 13 + 1;
-const isRed = c => { const s = suit(c); return s === 1 || s === 2; };
-const cid = x => x < 0 ? -x - 1 : x, isUp = x => x >= 0, faceDown = c => -c - 1;
-
-// Microsoft-compatible FreeCell deal (game numbers)
-function msDeal(n) {
-  let seed = n;
-  const rnd = () => { seed = (seed * 214013 + 2531011) & 0x7fffffff; return seed >> 16; };
-  const deck = [...Array(52).keys()], tab = [[],[],[],[],[],[],[],[]], map = [3, 2, 1, 0];
-  for (let i = 0; i < 52; i++) {
-    const left = 52 - i, j = rnd() % left, c = deck[j];
-    deck[j] = deck[left - 1];
-    tab[i % 8].push(map[c % 4] * 13 + Math.floor(c / 4));
-  }
-  return tab;
-}
-function newFC(no) {
-  return { kind: 'fc', no, tab: msDeal(no), cell: [[],[],[],[]], found: [[],[],[],[]], moves: 0, secs: 0, won: false };
-}
-function newKL(draw) {
-  const d = [...Array(52).keys()];
-  for (let i = 51; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [d[i], d[j]] = [d[j], d[i]]; }
-  const tab = [];
-  for (let i = 0; i < 7; i++) { const col = []; for (let k = 0; k <= i; k++) { const c = d.pop(); col.push(k === i ? c : faceDown(c)); } tab.push(col); }
-  return { kind: 'kl', draw, tab, stock: d.map(faceDown), waste: [], found: [[],[],[],[]], moves: 0, secs: 0, won: false };
-}
-const P = (st, r) => r.t === 'stock' ? st.stock : r.t === 'waste' ? st.waste : st[r.t][r.i];
-const same = (a, b) => a && b && a.t === b.t && (a.i || 0) === (b.i || 0);
-function seqOK(cs) {
-  for (let k = 0; k < cs.length; k++) {
-    if (!isUp(cs[k])) return false;
-    if (k && (isRed(cs[k]) === isRed(cs[k - 1]) || rank(cs[k]) !== rank(cs[k - 1]) - 1)) return false;
-  }
-  return true;
-}
-function pickable(st, r, idx) {
-  if (!r || r.t === 'stock') return false;
-  const p = P(st, r);
-  if (idx < 0 || idx >= p.length) return false;
-  if (r.t === 'tab') return seqOK(p.slice(idx));
-  return idx === p.length - 1;
-}
-function maxMove(st, toEmpty) {
-  if (st.kind !== 'fc') return 99;
-  const free = st.cell.filter(c => !c.length).length;
-  const empt = st.tab.filter(t => !t.length).length - (toEmpty ? 1 : 0);
-  return (free + 1) * 2 ** Math.max(0, empt);
-}
-function foundSlot(st, c) {
-  const f = st.found;
-  for (let i = 0; i < 4; i++) if (f[i].length && suit(f[i][f[i].length - 1]) === suit(c)) return rank(f[i][f[i].length - 1]) === rank(c) - 1 ? i : -1;
-  if (rank(c) !== 1) return -1;
-  return f.findIndex(x => !x.length);
-}
-// why: returns '' when legal, otherwise a reason code
-function dropWhy(st, from, idx, to) {
-  if (same(from, to)) return 'same';
-  const cs = P(st, from).slice(idx);
-  if (!cs.length) return 'none';
-  const c0 = cid(cs[0]);
-  if (to.t === 'found') {
-    if (cs.length !== 1) return 'bad';
-    const f = P(st, to);
-    if (!f.length) return rank(c0) === 1 ? '' : 'bad';
-    const top = f[f.length - 1];
-    return suit(top) === suit(c0) && rank(c0) === rank(top) + 1 ? '' : 'bad';
-  }
-  if (to.t === 'cell') return st.kind === 'fc' && cs.length === 1 && !P(st, to).length ? '' : 'bad';
-  if (to.t === 'tab') {
-    const t = P(st, to);
-    if (!t.length) {
-      if (st.kind === 'kl') return rank(c0) === 13 ? '' : 'bad';
-      return cs.length <= maxMove(st, true) ? '' : 'many';
+window.onerror = function (msg, src, line) {
+  var el = document.getElementById('info');
+  if (el) { el.textContent = 'エラー: ' + msg + ' (' + line + '行目)'; el.style.color = '#ffd23f'; }
+};
+</script>
+<script>
+"use strict";
+var __read = (this && this.__read) || function (o, n) {
+    var m = typeof Symbol === "function" && o[Symbol.iterator];
+    if (!m) return o;
+    var i = m.call(o), r, ar = [], e;
+    try {
+        while ((n === void 0 || n-- > 0) && !(r = i.next()).done) ar.push(r.value);
     }
-    const top = t[t.length - 1];
-    if (!isUp(top) || isRed(top) === isRed(c0) || rank(c0) !== rank(top) - 1) return 'bad';
-    return cs.length <= maxMove(st, false) ? '' : 'many';
-  }
-  return 'bad';
-}
-// resolve a loose target (any foundation / any free cell) to a legal one
-function resolve(st, from, idx, to) {
-  const cs = P(st, from).slice(idx);
-  if (to.t === 'found' && cs.length === 1) { const i = foundSlot(st, cid(cs[0])); if (i >= 0) return { t: 'found', i }; }
-  if (to.t === 'cell' && st.kind === 'fc' && cs.length === 1 && P(st, to).length) { const i = st.cell.findIndex(x => !x.length); if (i >= 0) return { t: 'cell', i }; }
-  return to;
-}
-function moveRaw(st, from, idx, to) {
-  const src = P(st, from), cs = src.splice(idx);
-  P(st, to).push(...cs);
-  if (from.t === 'tab' && src.length && !isUp(src[src.length - 1])) src[src.length - 1] = cid(src[src.length - 1]);
-}
-function drawStock(st) {
-  if (st.stock.length) { const n = Math.min(st.draw, st.stock.length); for (let k = 0; k < n; k++) st.waste.push(cid(st.stock.pop())); }
-  else if (st.waste.length) { st.stock = st.waste.reverse().map(faceDown); st.waste = []; }
-  else return false;
-  st.moves++;
-  return true;
-}
-function foundRanks(st) {
-  const fr = [0, 0, 0, 0];
-  for (const f of st.found) if (f.length) fr[suit(f[0])] = f.length;
-  return fr;
-}
-function sources(st) {
-  const s = [];
-  st.tab.forEach((t, i) => t.length && s.push({ t: 'tab', i }));
-  if (st.kind === 'fc') st.cell.forEach((c, i) => c.length && s.push({ t: 'cell', i }));
-  else if (st.waste.length) s.push({ t: 'waste' });
-  return s;
-}
-// one safe automatic move to the foundations; returns true if a card moved
-function autoStep(st) {
-  const fr = foundRanks(st);
-  for (const r of sources(st)) {
-    const p = P(st, r), x = p[p.length - 1];
-    if (!isUp(x)) continue;
-    const i = foundSlot(st, x);
-    if (i < 0) continue;
-    const k = rank(x), opp = isRed(x) ? [0, 3] : [1, 2];
-    if (k <= 2 || (fr[opp[0]] >= k - 1 && fr[opp[1]] >= k - 1)) { moveRaw(st, r, p.length - 1, { t: 'found', i }); return true; }
-  }
-  return false;
-}
-function greedyStep(st) {
-  for (const r of sources(st)) {
-    const p = P(st, r), x = p[p.length - 1];
-    if (!isUp(x)) continue;
-    const i = foundSlot(st, x);
-    if (i >= 0) { moveRaw(st, r, p.length - 1, { t: 'found', i }); return true; }
-  }
-  return false;
-}
-const foundCount = st => st.found.reduce((a, f) => a + f.length, 0);
-function finishable(st) {
-  if (st.won || foundCount(st) === 52) return false;
-  if (st.kind === 'kl' && (st.stock.length || st.tab.some(t => t.some(x => !isUp(x))))) return false;
-  const s = JSON.parse(JSON.stringify(st));
-  while (greedyStep(s)) {}
-  return foundCount(s) === 52;
-}
-// ==END==
-
-const $ = id => document.getElementById(id);
-const board = $('board'), slotsEl = $('slots'), info = $('info'), fin = $('fin'), toastEl = $('toast');
-const KEY = 'cardtable.v1';
-let D, st, H, sel = null, press = null, lastTap = null, busy = false, G = {}, loc = {}, pos = {};
-const els = [];
-
-function fresh() {
-  return { cur: 'fc', prefs: { draw: 1, auto: true }, fc: newFC(1 + Math.floor(Math.random() * 32000)), kl: null, hist: { fc: [], kl: [] }, wins: { fc: 0, kl: 0 } };
-}
-function load() { try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.fc) return d; } catch (e) {} return null; }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(D)); } catch (e) {} }
-
-function makeCards() {
-  for (let c = 0; c < 52; c++) {
-    const e = document.createElement('div');
-    const r = rank(c), s = suit(c);
-    e.className = 'c';
-    e.dataset.id = c;
-    e.innerHTML = `<span class="rk">${RANK[r - 1]}</span><svg class="s1"><use href="#S${s}" xlink:href="#S${s}"/></svg><svg class="s2"><use href="#S${s}" xlink:href="#S${s}"/></svg>` + (r > 10 ? `<span class="fl">${RANK[r - 1]}</span>` : '');
-    e.setAttribute('aria-label', ['スペード', 'ハート', 'ダイヤ', 'クラブ'][s] + 'の' + RANK[r - 1]);
-    board.appendChild(e);
-    els[c] = e;
-  }
-}
-
-function geo() {
-  const W = board.clientWidth, Hh = board.clientHeight, n = st.kind === 'fc' ? 8 : 7;
-  const gap = W < 520 ? 4 : 8, pad = W < 520 ? 6 : 12;
-  let cw = Math.floor((W - 2 * pad - (n - 1) * gap) / n);
-  cw = Math.max(20, Math.min(cw, 104, Math.floor((Hh - 24) / 3.3 / 1.4)));
-  const ch = Math.round(cw * 1.4);
-  const left = (W - (n * cw + (n - 1) * gap)) / 2;
-  G = { W, H: Hh, n, gap, cw, ch, left, top: 8, tabY: 8 + ch + Math.max(10, gap * 2), col: i => left + i * (cw + gap) };
-  board.style.setProperty('--cw', cw + 'px');
-  board.style.setProperty('--ch', ch + 'px');
-}
-
-function topRefs() {
-  return st.kind === 'fc'
-    ? [0, 1, 2, 3].map(i => ({ t: 'cell', i })).concat([0, 1, 2, 3].map(i => ({ t: 'found', i })))
-    : [{ t: 'stock' }, { t: 'waste' }, null, ...[0, 1, 2, 3].map(i => ({ t: 'found', i }))];
-}
-
-function colOffsets(col) {
-  const { ch } = G;
-  let up = ch * 0.27, dn = ch * 0.12;
-  const avail = G.H - G.tabY - 8;
-  let sum = 0;
-  for (let k = 0; k < col.length - 1; k++) sum += isUp(col[k]) ? up : dn;
-  if (sum + ch > avail && sum > 0) { const f = Math.max(0.35, (avail - ch) / sum); up *= f; dn *= f; }
-  const ys = []; let y = 0;
-  for (let k = 0; k < col.length; k++) { ys.push(y); y += isUp(col[k]) ? up : dn; }
-  return ys;
-}
-
-function place(x, ref, idx, X, Y, Z) {
-  const c = cid(x);
-  loc[c] = { r: ref, i: idx };
-  pos[c] = { x: X, y: Y };
-  const e = els[c];
-  e.style.transform = `translate(${X}px,${Y}px)`;
-  e.style.zIndex = Z;
-  e.className = 'c' + (isRed(c) ? ' r' : '') + (rank(c) > 10 ? ' f' : '') + (isUp(x) ? '' : ' dn') + (sel && same(sel.r, ref) && idx >= sel.i ? ' sel' : '');
-  e.style.visibility = '';
-}
-
-function render() {
-  geo();
-  loc = {}; pos = {};
-  const { col, top, tabY } = G;
-  // slots
-  let h = '';
-  const sl = (x, y, cls, inner) => { h += `<div class="sl ${cls}" style="transform:translate(${x}px,${y}px)">${inner || ''}</div>`; };
-  topRefs().forEach((r, i) => {
-    if (!r) return;
-    if (r.t === 'found') sl(col(i), top, 'fd', 'A');
-    else if (r.t === 'cell') sl(col(i), top, 'cell');
-    else if (r.t === 'stock') sl(col(i), top, 'st', st.waste.length ? '<svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.1-5"/><path d="M17.5 3v4.2h-4.2"/></svg>' : '');
-    else sl(col(i), top, 'ws');
-  });
-  st.tab.forEach((t, i) => sl(col(i), tabY, 'tb', st.kind === 'kl' ? 'K' : ''));
-  slotsEl.innerHTML = h;
-  // cards
-  topRefs().forEach((r, i) => {
-    if (!r) return;
-    const p = P(st, r);
-    if (r.t === 'waste') {
-      const vis = st.draw === 3 ? 3 : 1, dx = G.cw * 0.3;
-      p.forEach((x, k) => { const off = Math.max(0, k - (p.length - vis)); place(x, r, k, col(i) + off * dx, top, 1 + k); });
-    } else p.forEach((x, k) => place(x, r, k, col(i), top, 1 + k));
-  });
-  st.tab.forEach((t, i) => { const ys = colOffsets(t); t.forEach((x, k) => place(x, { t: 'tab', i }, k, col(i), tabY + ys[k], 100 + k)); });
-  for (let c = 0; c < 52; c++) if (!loc[c]) els[c].style.visibility = 'hidden';
-  // chrome
-  $('t-fc').setAttribute('aria-selected', st.kind === 'fc');
-  $('t-kl').setAttribute('aria-selected', st.kind === 'kl');
-  $('b-undo').disabled = !H.length;
-  fin.hidden = busy || !finishable(st);
-  showInfo();
-}
-function showInfo() {
-  const m = Math.floor(st.secs / 60), s = String(st.secs % 60).padStart(2, '0');
-  info.textContent = (st.kind === 'fc' ? `#${st.no}` : `${st.draw}枚めくり`) + ` · ${st.moves}手 · ${m}:${s}`;
-}
-
-let tt;
-function toast(t) { toastEl.textContent = t; toastEl.classList.add('on'); clearTimeout(tt); tt = setTimeout(() => toastEl.classList.remove('on'), 1600); }
-function shake(c) { const e = els[c]; if (!e) return; e.classList.remove('no'); void e.offsetWidth; e.classList.add('no'); }
-
-function pushHist() { H.push(JSON.stringify(st)); if (H.length > 80) H.shift(); }
-function after() {
-  if (D.prefs.auto) while (autoStep(st)) {}
-  if (foundCount(st) === 52 && !st.won) { st.won = true; D.wins[st.kind]++; save(); render(); setTimeout(showWin, 450); return; }
-  save(); render();
-}
-function tryUser(from, idx, to) {
-  to = resolve(st, from, idx, to);
-  const why = dropWhy(st, from, idx, to);
-  if (why) {
-    if (why === 'many') toast(`今は${maxMove(st, !P(st, to).length)}枚までしか動かせないよ`);
-    return false;
-  }
-  pushHist(); moveRaw(st, from, idx, to); st.moves++; after();
-  return true;
-}
-function doDraw() { pushHist(); if (drawStock(st)) after(); else H.pop(); }
-
-function pileAt(x, y) {
-  const { col, cw, gap, n, tabY } = G;
-  let i = Math.floor((x - G.left + gap / 2) / (cw + gap));
-  i = Math.max(0, Math.min(n - 1, i));
-  if (y < tabY - gap) { const r = topRefs()[i]; return r || (st.kind === 'kl' ? { t: 'waste' } : null); }
-  return { t: 'tab', i };
-}
-function pt(e) { const b = board.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; }
-
-function onDown(e) {
-  if (busy || press) return false;
-  if (e.target.closest('button')) return false;
-  const p = pt(e), el = e.target.closest('.c');
-  let r, idx = -1, id = null;
-  if (el && loc[+el.dataset.id]) { id = +el.dataset.id; r = loc[id].r; idx = loc[id].i; } else r = pileAt(p.x, p.y);
-  press = { x: p.x, y: p.y, r, idx, id, drag: false, pid: e.pid };
-  return true;
-}
-function onMove(e) {
-  if (!press || e.pid !== press.pid) return;
-  const p = pt(e), dx = p.x - press.x, dy = p.y - press.y;
-  if (!press.drag) {
-    if (dx * dx + dy * dy < 64 || press.id == null || !pickable(st, press.r, press.idx)) return;
-    press.drag = true;
-    press.ids = P(st, press.r).slice(press.idx).map(cid);
-    sel = null;
-    press.ids.forEach((c, k) => { els[c].classList.remove('sel'); els[c].classList.add('drag'); els[c].style.zIndex = 2000 + k; });
-  }
-  press.dx = dx; press.dy = dy;
-  press.ids.forEach(c => { els[c].style.transform = `translate(${pos[c].x + dx}px,${pos[c].y + dy}px)`; });
-}
-function endPress(e, cancel) {
-  if (!press || e.pid !== press.pid) return;
-  const p = press; press = null;
-  if (p.drag) {
-    p.ids.forEach(c => els[c].classList.remove('drag'));
-    if (!cancel) {
-      const c0 = pos[p.ids[0]];
-      const to = pileAt(c0.x + p.dx + G.cw / 2, c0.y + p.dy + G.ch * 0.35);
-      if (to && !same(to, p.r) && tryUser(p.r, p.idx, to)) return;
+    catch (error) { e = { error: error }; }
+    finally {
+        try {
+            if (r && !r.done && (m = i["return"])) m.call(i);
+        }
+        finally { if (e) throw e.error; }
     }
-    render();
-    return;
-  }
-  if (!cancel) tap(p);
-}
-const ptr = (src, pid, target) => ({ clientX: src.clientX, clientY: src.clientY, target: target || src.target, pid });
-if (window.PointerEvent) {
-  board.addEventListener('pointerdown', e => {
-    if (e.button > 0) return;
-    if (onDown(ptr(e, e.pointerId))) { try { board.setPointerCapture(e.pointerId); } catch (err) {} }
-  });
-  board.addEventListener('pointermove', e => onMove(ptr(e, e.pointerId)));
-  board.addEventListener('pointerup', e => endPress(ptr(e, e.pointerId), false));
-  board.addEventListener('pointercancel', e => endPress(ptr(e, e.pointerId), true));
-} else {
-  // older iPad / iPhone Safari: touch events
-  const touchOf = (e, id) => { for (let k = 0; k < e.changedTouches.length; k++) if (id == null || e.changedTouches[k].identifier === id) return e.changedTouches[k]; return null; };
-  board.addEventListener('touchstart', e => {
-    const t = touchOf(e, null);
-    if (!t) return;
-    if (e.target.closest && e.target.closest('button')) return;
-    e.preventDefault();
-    onDown(ptr(t, 't' + t.identifier, e.target));
-  }, { passive: false });
-  board.addEventListener('touchmove', e => {
-    if (!press) return;
-    e.preventDefault();
-    const t = touchOf(e, +String(press.pid).slice(1));
-    if (t) onMove(ptr(t, press.pid));
-  }, { passive: false });
-  board.addEventListener('touchend', e => { if (!press) return; const t = touchOf(e, +String(press.pid).slice(1)); if (t) endPress(ptr(t, press.pid), false); });
-  board.addEventListener('touchcancel', e => { if (press) endPress({ pid: press.pid }, true); });
-  // mouse on old desktop browsers
-  board.addEventListener('mousedown', e => { if (e.button === 0) onDown(ptr(e, 'm')); });
-  window.addEventListener('mousemove', e => onMove(ptr(e, 'm')));
-  window.addEventListener('mouseup', e => endPress(ptr(e, 'm'), false));
-  document.addEventListener('touchmove', e => { if (e.target.closest && e.target.closest('main')) e.preventDefault(); }, { passive: false });
-}
-
-function tap(p) {
-  const r = p.r, now = Date.now();
-  if (!r) { sel = null; render(); return; }
-  if (r.t === 'stock') { sel = null; lastTap = null; doDraw(); return; }
-  if (p.id != null && lastTap && lastTap.id === p.id && now - lastTap.t < 380) {
-    lastTap = null; sel = null;
-    const L = loc[p.id], pl = P(st, L.r);
-    if (L.i === pl.length - 1 && L.r.t !== 'found' && tryUser(L.r, L.i, { t: 'found', i: 0 })) return;
-    shake(p.id); render(); return;
-  }
-  lastTap = p.id != null ? { id: p.id, t: now } : null;
-  if (sel) {
-    if (same(sel.r, r)) { sel = p.idx >= 0 && p.idx !== sel.i && pickable(st, r, p.idx) ? { r, i: p.idx } : null; render(); return; }
-    const from = sel; sel = null;
-    if (tryUser(from.r, from.i, r)) return;
-    if (p.idx >= 0 && pickable(st, r, p.idx)) sel = { r, i: p.idx };
-    else { const c = cid(P(st, from.r)[from.i]); shake(c); }
-    render(); return;
-  }
-  if (p.idx >= 0 && pickable(st, r, p.idx)) sel = { r, i: p.idx };
-  render();
-}
-
-function finish() {
-  if (busy) return;
-  busy = true; sel = null; pushHist(); fin.hidden = true;
-  const step = () => {
-    if (greedyStep(st)) { render(); fin.hidden = true; setTimeout(step, 70); }
-    else { busy = false; after(); }
-  };
-  step();
-}
-fin.addEventListener('click', finish);
-
-function setGame(k) {
-  D.cur = k;
-  if (k === 'kl' && !D.kl) D.kl = newKL(D.prefs.draw);
-  st = D[k]; H = D.hist[k]; sel = null; lastTap = null;
-  save(); render();
-}
-function newGame(no) {
-  const k = D.cur;
-  D[k] = k === 'fc' ? newFC(no || 1 + Math.floor(Math.random() * 32000)) : newKL(D.prefs.draw);
-  D.hist[k] = [];
-  setGame(k);
-}
-function showWin() {
-  if (!st.won) return;
-  const m = Math.floor(st.secs / 60), s = String(st.secs % 60).padStart(2, '0');
-  $('dw-stat').textContent = `${st.moves}手 · ${m}:${s}`;
-  $('dw-sub').textContent = (st.kind === 'fc' ? `フリーセル #${st.no}` : 'ソリティア') + ` の勝ちは通算${D.wins[st.kind]}回目だよ。`;
-  $('d-win').hidden = false;
-}
-
-$('t-fc').addEventListener('click', () => setGame('fc'));
-$('t-kl').addEventListener('click', () => setGame('kl'));
-$('b-undo').addEventListener('click', () => {
-  if (busy || !H.length) return;
-  const secs = st.secs, wasWon = st.won;
-  st = JSON.parse(H.pop()); st.secs = secs;
-  if (wasWon && !st.won) D.wins[st.kind] = Math.max(0, D.wins[st.kind] - 1);
-  D[D.cur] = st; sel = null; save(); render();
-});
-$('b-new').addEventListener('click', () => { if (st.moves > 0 && !st.won) $('d-new').hidden = false; else newGame(); });
-$('dn-no').addEventListener('click', () => { $('d-new').hidden = true; });
-$('dn-yes').addEventListener('click', () => { $('d-new').hidden = true; newGame(); });
-$('dw-close').addEventListener('click', () => { $('d-win').hidden = true; });
-$('dw-next').addEventListener('click', () => { $('d-win').hidden = true; newGame(); });
-
-function syncSet() {
-  $('dr-1').setAttribute('aria-selected', D.prefs.draw === 1);
-  $('dr-3').setAttribute('aria-selected', D.prefs.draw === 3);
-  $('o-auto').checked = D.prefs.auto;
-  $('o-wins').textContent = `勝った回数：フリーセル ${D.wins.fc}回 ・ ソリティア ${D.wins.kl}回`;
-}
-$('b-set').addEventListener('click', () => { syncSet(); $('d-set').hidden = false; });
-$('ds-close').addEventListener('click', () => { $('d-set').hidden = true; });
-const setDraw = n => { D.prefs.draw = n; if (D.kl) D.kl.draw = n; syncSet(); save(); render(); };
-$('dr-1').addEventListener('click', () => setDraw(1));
-$('dr-3').addEventListener('click', () => setDraw(3));
-$('o-auto').addEventListener('change', e => { D.prefs.auto = e.target.checked; save(); if (D.prefs.auto && !busy) after(); });
-$('o-deal').addEventListener('click', () => {
-  const n = Math.floor(+$('o-no').value);
-  if (!(n >= 1 && n <= 1000000)) { toast('1〜1000000の番号を入れてね'); return; }
-  $('d-set').hidden = true; D.cur = 'fc'; newGame(n);
-});
-document.querySelectorAll('.ov').forEach(o => o.addEventListener('click', e => { if (e.target === o) o.hidden = true; }));
-document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') document.querySelectorAll('.ov').forEach(o => o.hidden = true);
-  if ((e.metaKey || e.ctrlKey) && e.key === 'z') { e.preventDefault(); $('b-undo').click(); }
-});
-
-let tick = 0;
-setInterval(() => {
-  if (!st || document.hidden || st.won || !st.moves) return;
-  st.secs++; showInfo();
-  if (++tick % 5 === 0) save();
-}, 1000);
-document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
-if (window.ResizeObserver) { const ro = new ResizeObserver(() => st && render()); ro.observe(board); }
-else { const rr = () => st && render(); window.addEventListener('resize', rr); window.addEventListener('orientationchange', () => setTimeout(rr, 300)); }
-
-function start(d) {
-  D = (d && d.fc && d.hist) ? d : (load() || fresh());
-  D.prefs = Object.assign({ draw: 1, auto: true }, D.prefs);
-  D.wins = Object.assign({ fc: 0, kl: 0 }, D.wins);
-  D.hist = Object.assign({ fc: [], kl: [] }, D.hist);
-  if (!els.length) makeCards();
-  setGame(D.cur === 'kl' ? 'kl' : 'fc');
-}
-start({});
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
-}
+    return ar;
+};
+var __spreadArray = (this && this.__spreadArray) || function (to, from, pack) {
+    if (pack || arguments.length === 2) for (var i = 0, l = from.length, ar; i < l; i++) {
+        if (ar || !(i in from)) {
+            if (!ar) ar = Array.prototype.slice.call(from, 0, i);
+            ar[i] = from[i];
+        }
+    }
+    return to.concat(ar || Array.prototype.slice.call(from));
+};
+var __values = (this && this.__values) || function(o) {
+    var s = typeof Symbol === "function" && Symbol.iterator, m = s && o[s], i = 0;
+    if (m) return m.call(o);
+    if (o && typeof o.length === "number") return {
+        next: function () {
+            if (o && i >= o.length) o = void 0;
+            return { value: o && o[i++], done: !o };
+        }
+    };
+    throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
+};
+(function () {
+    // ==LOGIC==
+    var RANK = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
+    var suit = function (c) { return Math.floor(c / 13); }, rank = function (c) { return c % 13 + 1; };
+    var isRed = function (c) { var s = suit(c); return s === 1 || s === 2; };
+    var cid = function (x) { return x < 0 ? -x - 1 : x; }, isUp = function (x) { return x >= 0; }, faceDown = function (c) { return -c - 1; };
+    // Microsoft-compatible FreeCell deal (game numbers)
+    function msDeal(n) {
+        var seed = n;
+        var rnd = function () { seed = (seed * 214013 + 2531011) & 0x7fffffff; return seed >> 16; };
+        var deck = __spreadArray([], __read(Array(52).keys()), false), tab = [[], [], [], [], [], [], [], []], map = [3, 2, 1, 0];
+        for (var i = 0; i < 52; i++) {
+            var left = 52 - i, j = rnd() % left, c = deck[j];
+            deck[j] = deck[left - 1];
+            tab[i % 8].push(map[c % 4] * 13 + Math.floor(c / 4));
+        }
+        return tab;
+    }
+    function newFC(no) {
+        return { kind: 'fc', no: no, tab: msDeal(no), cell: [[], [], [], []], found: [[], [], [], []], moves: 0, secs: 0, won: false };
+    }
+    function newKL(draw) {
+        var _a;
+        var d = __spreadArray([], __read(Array(52).keys()), false);
+        for (var i = 51; i > 0; i--) {
+            var j = Math.floor(Math.random() * (i + 1));
+            _a = __read([d[j], d[i]], 2), d[i] = _a[0], d[j] = _a[1];
+        }
+        var tab = [];
+        for (var i = 0; i < 7; i++) {
+            var col = [];
+            for (var k = 0; k <= i; k++) {
+                var c = d.pop();
+                col.push(k === i ? c : faceDown(c));
+            }
+            tab.push(col);
+        }
+        return { kind: 'kl', draw: draw, tab: tab, stock: d.map(faceDown), waste: [], found: [[], [], [], []], moves: 0, secs: 0, won: false };
+    }
+    var P = function (st, r) { return r.t === 'stock' ? st.stock : r.t === 'waste' ? st.waste : st[r.t][r.i]; };
+    var same = function (a, b) { return a && b && a.t === b.t && (a.i || 0) === (b.i || 0); };
+    function seqOK(cs) {
+        for (var k = 0; k < cs.length; k++) {
+            if (!isUp(cs[k]))
+                return false;
+            if (k && (isRed(cs[k]) === isRed(cs[k - 1]) || rank(cs[k]) !== rank(cs[k - 1]) - 1))
+                return false;
+        }
+        return true;
+    }
+    function pickable(st, r, idx) {
+        if (!r || r.t === 'stock')
+            return false;
+        var p = P(st, r);
+        if (idx < 0 || idx >= p.length)
+            return false;
+        if (r.t === 'tab')
+            return seqOK(p.slice(idx));
+        return idx === p.length - 1;
+    }
+    function maxMove(st, toEmpty) {
+        if (st.kind !== 'fc')
+            return 99;
+        var free = st.cell.filter(function (c) { return !c.length; }).length;
+        var empt = st.tab.filter(function (t) { return !t.length; }).length - (toEmpty ? 1 : 0);
+        return (free + 1) * Math.pow(2, Math.max(0, empt));
+    }
+    function foundSlot(st, c) {
+        var f = st.found;
+        for (var i = 0; i < 4; i++)
+            if (f[i].length && suit(f[i][f[i].length - 1]) === suit(c))
+                return rank(f[i][f[i].length - 1]) === rank(c) - 1 ? i : -1;
+        if (rank(c) !== 1)
+            return -1;
+        return f.findIndex(function (x) { return !x.length; });
+    }
+    // why: returns '' when legal, otherwise a reason code
+    function dropWhy(st, from, idx, to) {
+        if (same(from, to))
+            return 'same';
+        var cs = P(st, from).slice(idx);
+        if (!cs.length)
+            return 'none';
+        var c0 = cid(cs[0]);
+        if (to.t === 'found') {
+            if (cs.length !== 1)
+                return 'bad';
+            var f = P(st, to);
+            if (!f.length)
+                return rank(c0) === 1 ? '' : 'bad';
+            var top = f[f.length - 1];
+            return suit(top) === suit(c0) && rank(c0) === rank(top) + 1 ? '' : 'bad';
+        }
+        if (to.t === 'cell')
+            return st.kind === 'fc' && cs.length === 1 && !P(st, to).length ? '' : 'bad';
+        if (to.t === 'tab') {
+            var t = P(st, to);
+            if (!t.length) {
+                if (st.kind === 'kl')
+                    return rank(c0) === 13 ? '' : 'bad';
+                return cs.length <= maxMove(st, true) ? '' : 'many';
+            }
+            var top = t[t.length - 1];
+            if (!isUp(top) || isRed(top) === isRed(c0) || rank(c0) !== rank(top) - 1)
+                return 'bad';
+            return cs.length <= maxMove(st, false) ? '' : 'many';
+        }
+        return 'bad';
+    }
+    // resolve a loose target (any foundation / any free cell) to a legal one
+    function resolve(st, from, idx, to) {
+        var cs = P(st, from).slice(idx);
+        if (to.t === 'found' && cs.length === 1) {
+            var i = foundSlot(st, cid(cs[0]));
+            if (i >= 0)
+                return { t: 'found', i: i };
+        }
+        if (to.t === 'cell' && st.kind === 'fc' && cs.length === 1 && P(st, to).length) {
+            var i = st.cell.findIndex(function (x) { return !x.length; });
+            if (i >= 0)
+                return { t: 'cell', i: i };
+        }
+        return to;
+    }
+    function moveRaw(st, from, idx, to) {
+        var _a;
+        var src = P(st, from), cs = src.splice(idx);
+        (_a = P(st, to)).push.apply(_a, __spreadArray([], __read(cs), false));
+        if (from.t === 'tab' && src.length && !isUp(src[src.length - 1]))
+            src[src.length - 1] = cid(src[src.length - 1]);
+    }
+    function drawStock(st) {
+        if (st.stock.length) {
+            var n = Math.min(st.draw, st.stock.length);
+            for (var k = 0; k < n; k++)
+                st.waste.push(cid(st.stock.pop()));
+        }
+        else if (st.waste.length) {
+            st.stock = st.waste.reverse().map(faceDown);
+            st.waste = [];
+        }
+        else
+            return false;
+        st.moves++;
+        return true;
+    }
+    function foundRanks(st) {
+        var e_1, _a;
+        var fr = [0, 0, 0, 0];
+        try {
+            for (var _b = __values(st.found), _c = _b.next(); !_c.done; _c = _b.next()) {
+                var f = _c.value;
+                if (f.length)
+                    fr[suit(f[0])] = f.length;
+            }
+        }
+        catch (e_1_1) { e_1 = { error: e_1_1 }; }
+        finally {
+            try {
+                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
+            }
+            finally { if (e_1) throw e_1.error; }
+        }
+        return fr;
+    }
+    function sources(st) {
+        var s = [];
+        st.tab.forEach(function (t, i) { return t.length && s.push({ t: 'tab', i: i }); });
+        if (st.kind === 'fc')
+            st.cell.forEach(function (c, i) { return c.length && s.push({ t: 'cell', i: i }); });
+        else if (st.waste.length)
+            s.push({ t: 'waste' });
+        return s;
+    }
+    // one safe automatic move to the foundations; returns true if a card moved
+    function autoStep(st) {
+        var e_2, _a;
+        var fr = foundRanks(st);
+        try {
+            for (var _b = __values(sources(st)), _c = _b.next(); !_c.done; _c = _b.next()) {
+                var r = _c.value;
+                var p = P(st, r), x = p[p.length - 1];
+                if (!isUp(x))
+                    continue;
+                var i = foundSlot(st, x);
+                if (i < 0)
+                    continue;
+                var k = rank(x), opp = isRed(x) ? [0, 3] : [1, 2];
+                if (k <= 2 || (fr[opp[0]] >= k - 1 && fr[opp[1]] >= k - 1)) {
+                    moveRaw(st, r, p.length - 1, { t: 'found', i: i });
+                    return true;
+                }
+            }
+        }
+        catch (e_2_1) { e_2 = { error: e_2_1 }; }
+        finally {
+            try {
+                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
+            }
+            finally { if (e_2) throw e_2.error; }
+        }
+        return false;
+    }
+    function greedyStep(st) {
+        var e_3, _a;
+        try {
+            for (var _b = __values(sources(st)), _c = _b.next(); !_c.done; _c = _b.next()) {
+                var r = _c.value;
+                var p = P(st, r), x = p[p.length - 1];
+                if (!isUp(x))
+                    continue;
+                var i = foundSlot(st, x);
+                if (i >= 0) {
+                    moveRaw(st, r, p.length - 1, { t: 'found', i: i });
+                    return true;
+                }
+            }
+        }
+        catch (e_3_1) { e_3 = { error: e_3_1 }; }
+        finally {
+            try {
+                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
+            }
+            finally { if (e_3) throw e_3.error; }
+        }
+        return false;
+    }
+    var foundCount = function (st) { return st.found.reduce(function (a, f) { return a + f.length; }, 0); };
+    function finishable(st) {
+        if (st.won || foundCount(st) === 52)
+            return false;
+        if (st.kind === 'kl' && (st.stock.length || st.tab.some(function (t) { return t.some(function (x) { return !isUp(x); }); })))
+            return false;
+        var s = JSON.parse(JSON.stringify(st));
+        while (greedyStep(s)) { }
+        return foundCount(s) === 52;
+    }
+    // ==END==
+    var $ = function (id) { return document.getElementById(id); };
+    var board = $('board'), slotsEl = $('slots'), info = $('info'), fin = $('fin'), toastEl = $('toast');
+    var KEY = 'cardtable.v1';
+    var D, st, H, sel = null, press = null, lastTap = null, busy = false, G = {}, loc = {}, pos = {};
+    var els = [];
+    function fresh() {
+        return { cur: 'fc', prefs: { draw: 1, auto: true }, fc: newFC(1 + Math.floor(Math.random() * 32000)), kl: null, hist: { fc: [], kl: [] }, wins: { fc: 0, kl: 0 } };
+    }
+    function load() { try {
+        var d = JSON.parse(localStorage.getItem(KEY));
+        if (d && d.fc)
+            return d;
+    }
+    catch (e) { } return null; }
+    function save() { try {
+        localStorage.setItem(KEY, JSON.stringify(D));
+    }
+    catch (e) { } }
+    function makeCards() {
+        for (var c = 0; c < 52; c++) {
+            var e = document.createElement('div');
+            var r = rank(c), s = suit(c);
+            e.className = 'c';
+            e.dataset.id = c;
+            e.innerHTML = "<span class=\"rk\">".concat(RANK[r - 1], "</span><svg class=\"s1\"><use href=\"#S").concat(s, "\" xlink:href=\"#S").concat(s, "\"/></svg><svg class=\"s2\"><use href=\"#S").concat(s, "\" xlink:href=\"#S").concat(s, "\"/></svg>") + (r > 10 ? "<span class=\"fl\">".concat(RANK[r - 1], "</span>") : '');
+            e.setAttribute('aria-label', ['スペード', 'ハート', 'ダイヤ', 'クラブ'][s] + 'の' + RANK[r - 1]);
+            board.appendChild(e);
+            els[c] = e;
+        }
+    }
+    function geo() {
+        var W = board.clientWidth, Hh = board.clientHeight, n = st.kind === 'fc' ? 8 : 7;
+        var gap = W < 520 ? 4 : 8, pad = W < 520 ? 6 : 12;
+        var cw = Math.floor((W - 2 * pad - (n - 1) * gap) / n);
+        cw = Math.max(20, Math.min(cw, 104, Math.floor((Hh - 24) / 3.3 / 1.4)));
+        var ch = Math.round(cw * 1.4);
+        var left = (W - (n * cw + (n - 1) * gap)) / 2;
+        G = { W: W, H: Hh, n: n, gap: gap, cw: cw, ch: ch, left: left, top: 8, tabY: 8 + ch + Math.max(10, gap * 2), col: function (i) { return left + i * (cw + gap); } };
+        board.style.setProperty('--cw', cw + 'px');
+        board.style.setProperty('--ch', ch + 'px');
+    }
+    function topRefs() {
+        return st.kind === 'fc'
+            ? [0, 1, 2, 3].map(function (i) { return ({ t: 'cell', i: i }); }).concat([0, 1, 2, 3].map(function (i) { return ({ t: 'found', i: i }); }))
+            : __spreadArray([{ t: 'stock' }, { t: 'waste' }, null], __read([0, 1, 2, 3].map(function (i) { return ({ t: 'found', i: i }); })), false);
+    }
+    function colOffsets(col) {
+        var ch = G.ch;
+        var up = ch * 0.27, dn = ch * 0.12;
+        var avail = G.H - G.tabY - 8;
+        var sum = 0;
+        for (var k = 0; k < col.length - 1; k++)
+            sum += isUp(col[k]) ? up : dn;
+        if (sum + ch > avail && sum > 0) {
+            var f = Math.max(0.35, (avail - ch) / sum);
+            up *= f;
+            dn *= f;
+        }
+        var ys = [];
+        var y = 0;
+        for (var k = 0; k < col.length; k++) {
+            ys.push(y);
+            y += isUp(col[k]) ? up : dn;
+        }
+        return ys;
+    }
+    function place(x, ref, idx, X, Y, Z) {
+        var c = cid(x);
+        loc[c] = { r: ref, i: idx };
+        pos[c] = { x: X, y: Y };
+        var e = els[c];
+        e.style.transform = "translate(".concat(X, "px,").concat(Y, "px)");
+        e.style.zIndex = Z;
+        e.className = 'c' + (isRed(c) ? ' r' : '') + (rank(c) > 10 ? ' f' : '') + (isUp(x) ? '' : ' dn') + (sel && same(sel.r, ref) && idx >= sel.i ? ' sel' : '');
+        e.style.visibility = '';
+    }
+    function render() {
+        geo();
+        loc = {};
+        pos = {};
+        var col = G.col, top = G.top, tabY = G.tabY;
+        // slots
+        var h = '';
+        var sl = function (x, y, cls, inner) { h += "<div class=\"sl ".concat(cls, "\" style=\"transform:translate(").concat(x, "px,").concat(y, "px)\">").concat(inner || '', "</div>"); };
+        topRefs().forEach(function (r, i) {
+            if (!r)
+                return;
+            if (r.t === 'found')
+                sl(col(i), top, 'fd', 'A');
+            else if (r.t === 'cell')
+                sl(col(i), top, 'cell');
+            else if (r.t === 'stock')
+                sl(col(i), top, 'st', st.waste.length ? '<svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.1-5"/><path d="M17.5 3v4.2h-4.2"/></svg>' : '');
+            else
+                sl(col(i), top, 'ws');
+        });
+        st.tab.forEach(function (t, i) { return sl(col(i), tabY, 'tb', st.kind === 'kl' ? 'K' : ''); });
+        slotsEl.innerHTML = h;
+        // cards
+        topRefs().forEach(function (r, i) {
+            if (!r)
+                return;
+            var p = P(st, r);
+            if (r.t === 'waste') {
+                var vis_1 = st.draw === 3 ? 3 : 1, dx_1 = G.cw * 0.3;
+                p.forEach(function (x, k) { var off = Math.max(0, k - (p.length - vis_1)); place(x, r, k, col(i) + off * dx_1, top, 1 + k); });
+            }
+            else
+                p.forEach(function (x, k) { return place(x, r, k, col(i), top, 1 + k); });
+        });
+        st.tab.forEach(function (t, i) { var ys = colOffsets(t); t.forEach(function (x, k) { return place(x, { t: 'tab', i: i }, k, col(i), tabY + ys[k], 100 + k); }); });
+        for (var c = 0; c < 52; c++)
+            if (!loc[c])
+                els[c].style.visibility = 'hidden';
+        // chrome
+        $('t-fc').setAttribute('aria-selected', st.kind === 'fc');
+        $('t-kl').setAttribute('aria-selected', st.kind === 'kl');
+        $('b-undo').disabled = !H.length;
+        fin.hidden = busy || !finishable(st);
+        showInfo();
+    }
+    function showInfo() {
+        var m = Math.floor(st.secs / 60), s = String(st.secs % 60).padStart(2, '0');
+        info.textContent = (st.kind === 'fc' ? "#".concat(st.no) : "".concat(st.draw, "\u679A\u3081\u304F\u308A")) + " \u00B7 ".concat(st.moves, "\u624B \u00B7 ").concat(m, ":").concat(s);
+    }
+    var tt;
+    function toast(t) { toastEl.textContent = t; toastEl.classList.add('on'); clearTimeout(tt); tt = setTimeout(function () { return toastEl.classList.remove('on'); }, 1600); }
+    function shake(c) { var e = els[c]; if (!e)
+        return; e.classList.remove('no'); void e.offsetWidth; e.classList.add('no'); }
+    function pushHist() { H.push(JSON.stringify(st)); if (H.length > 80)
+        H.shift(); }
+    function after() {
+        if (D.prefs.auto)
+            while (autoStep(st)) { }
+        if (foundCount(st) === 52 && !st.won) {
+            st.won = true;
+            D.wins[st.kind]++;
+            save();
+            render();
+            setTimeout(showWin, 450);
+            return;
+        }
+        save();
+        render();
+    }
+    function tryUser(from, idx, to) {
+        to = resolve(st, from, idx, to);
+        var why = dropWhy(st, from, idx, to);
+        if (why) {
+            if (why === 'many')
+                toast("\u4ECA\u306F".concat(maxMove(st, !P(st, to).length), "\u679A\u307E\u3067\u3057\u304B\u52D5\u304B\u305B\u306A\u3044\u3088"));
+            return false;
+        }
+        pushHist();
+        moveRaw(st, from, idx, to);
+        st.moves++;
+        after();
+        return true;
+    }
+    function doDraw() { pushHist(); if (drawStock(st))
+        after();
+    else
+        H.pop(); }
+    function pileAt(x, y) {
+        var col = G.col, cw = G.cw, gap = G.gap, n = G.n, tabY = G.tabY;
+        var i = Math.floor((x - G.left + gap / 2) / (cw + gap));
+        i = Math.max(0, Math.min(n - 1, i));
+        if (y < tabY - gap) {
+            var r = topRefs()[i];
+            return r || (st.kind === 'kl' ? { t: 'waste' } : null);
+        }
+        return { t: 'tab', i: i };
+    }
+    function pt(e) { var b = board.getBoundingClientRect(); return { x: e.clientX - b.left, y: e.clientY - b.top }; }
+    function onDown(e) {
+        if (busy || press)
+            return false;
+        if (e.target.closest('button'))
+            return false;
+        var p = pt(e), el = e.target.closest('.c');
+        var r, idx = -1, id = null;
+        if (el && loc[+el.dataset.id]) {
+            id = +el.dataset.id;
+            r = loc[id].r;
+            idx = loc[id].i;
+        }
+        else
+            r = pileAt(p.x, p.y);
+        press = { x: p.x, y: p.y, r: r, idx: idx, id: id, drag: false, pid: e.pid };
+        return true;
+    }
+    function onMove(e) {
+        if (!press || e.pid !== press.pid)
+            return;
+        var p = pt(e), dx = p.x - press.x, dy = p.y - press.y;
+        if (!press.drag) {
+            if (dx * dx + dy * dy < 64 || press.id == null || !pickable(st, press.r, press.idx))
+                return;
+            press.drag = true;
+            press.ids = P(st, press.r).slice(press.idx).map(cid);
+            sel = null;
+            press.ids.forEach(function (c, k) { els[c].classList.remove('sel'); els[c].classList.add('drag'); els[c].style.zIndex = 2000 + k; });
+        }
+        press.dx = dx;
+        press.dy = dy;
+        press.ids.forEach(function (c) { els[c].style.transform = "translate(".concat(pos[c].x + dx, "px,").concat(pos[c].y + dy, "px)"); });
+    }
+    function endPress(e, cancel) {
+        if (!press || e.pid !== press.pid)
+            return;
+        var p = press;
+        press = null;
+        if (p.drag) {
+            p.ids.forEach(function (c) { return els[c].classList.remove('drag'); });
+            if (!cancel) {
+                var c0 = pos[p.ids[0]];
+                var to = pileAt(c0.x + p.dx + G.cw / 2, c0.y + p.dy + G.ch * 0.35);
+                if (to && !same(to, p.r) && tryUser(p.r, p.idx, to))
+                    return;
+            }
+            render();
+            return;
+        }
+        if (!cancel)
+            tap(p);
+    }
+    var ptr = function (src, pid, target) { return ({ clientX: src.clientX, clientY: src.clientY, target: target || src.target, pid: pid }); };
+    if (window.PointerEvent) {
+        board.addEventListener('pointerdown', function (e) {
+            if (e.button > 0)
+                return;
+            if (onDown(ptr(e, e.pointerId))) {
+                try {
+                    board.setPointerCapture(e.pointerId);
+                }
+                catch (err) { }
+            }
+        });
+        board.addEventListener('pointermove', function (e) { return onMove(ptr(e, e.pointerId)); });
+        board.addEventListener('pointerup', function (e) { return endPress(ptr(e, e.pointerId), false); });
+        board.addEventListener('pointercancel', function (e) { return endPress(ptr(e, e.pointerId), true); });
+    }
+    else {
+        // older iPad / iPhone Safari: touch events
+        var touchOf_1 = function (e, id) { for (var k = 0; k < e.changedTouches.length; k++)
+            if (id == null || e.changedTouches[k].identifier === id)
+                return e.changedTouches[k]; return null; };
+        board.addEventListener('touchstart', function (e) {
+            var t = touchOf_1(e, null);
+            if (!t)
+                return;
+            if (e.target.closest && e.target.closest('button'))
+                return;
+            e.preventDefault();
+            onDown(ptr(t, 't' + t.identifier, e.target));
+        }, { passive: false });
+        board.addEventListener('touchmove', function (e) {
+            if (!press)
+                return;
+            e.preventDefault();
+            var t = touchOf_1(e, +String(press.pid).slice(1));
+            if (t)
+                onMove(ptr(t, press.pid));
+        }, { passive: false });
+        board.addEventListener('touchend', function (e) { if (!press)
+            return; var t = touchOf_1(e, +String(press.pid).slice(1)); if (t)
+            endPress(ptr(t, press.pid), false); });
+        board.addEventListener('touchcancel', function (e) { if (press)
+            endPress({ pid: press.pid }, true); });
+        // mouse on old desktop browsers
+        board.addEventListener('mousedown', function (e) { if (e.button === 0)
+            onDown(ptr(e, 'm')); });
+        window.addEventListener('mousemove', function (e) { return onMove(ptr(e, 'm')); });
+        window.addEventListener('mouseup', function (e) { return endPress(ptr(e, 'm'), false); });
+        document.addEventListener('touchmove', function (e) { if (e.target.closest && e.target.closest('main'))
+            e.preventDefault(); }, { passive: false });
+    }
+    function tap(p) {
+        var r = p.r, now = Date.now();
+        if (!r) {
+            sel = null;
+            render();
+            return;
+        }
+        if (r.t === 'stock') {
+            sel = null;
+            lastTap = null;
+            doDraw();
+            return;
+        }
+        if (p.id != null && lastTap && lastTap.id === p.id && now - lastTap.t < 380) {
+            lastTap = null;
+            sel = null;
+            var L = loc[p.id], pl = P(st, L.r);
+            if (L.i === pl.length - 1 && L.r.t !== 'found' && tryUser(L.r, L.i, { t: 'found', i: 0 }))
+                return;
+            shake(p.id);
+            render();
+            return;
+        }
+        lastTap = p.id != null ? { id: p.id, t: now } : null;
+        if (sel) {
+            if (same(sel.r, r)) {
+                sel = p.idx >= 0 && p.idx !== sel.i && pickable(st, r, p.idx) ? { r: r, i: p.idx } : null;
+                render();
+                return;
+            }
+            var from = sel;
+            sel = null;
+            if (tryUser(from.r, from.i, r))
+                return;
+            if (p.idx >= 0 && pickable(st, r, p.idx))
+                sel = { r: r, i: p.idx };
+            else {
+                var c = cid(P(st, from.r)[from.i]);
+                shake(c);
+            }
+            render();
+            return;
+        }
+        if (p.idx >= 0 && pickable(st, r, p.idx))
+            sel = { r: r, i: p.idx };
+        render();
+    }
+    function finish() {
+        if (busy)
+            return;
+        busy = true;
+        sel = null;
+        pushHist();
+        fin.hidden = true;
+        var step = function () {
+            if (greedyStep(st)) {
+                render();
+                fin.hidden = true;
+                setTimeout(step, 70);
+            }
+            else {
+                busy = false;
+                after();
+            }
+        };
+        step();
+    }
+    fin.addEventListener('click', finish);
+    function setGame(k) {
+        D.cur = k;
+        if (k === 'kl' && !D.kl)
+            D.kl = newKL(D.prefs.draw);
+        st = D[k];
+        H = D.hist[k];
+        sel = null;
+        lastTap = null;
+        save();
+        render();
+    }
+    function newGame(no) {
+        var k = D.cur;
+        D[k] = k === 'fc' ? newFC(no || 1 + Math.floor(Math.random() * 32000)) : newKL(D.prefs.draw);
+        D.hist[k] = [];
+        setGame(k);
+    }
+    function showWin() {
+        if (!st.won)
+            return;
+        var m = Math.floor(st.secs / 60), s = String(st.secs % 60).padStart(2, '0');
+        $('dw-stat').textContent = "".concat(st.moves, "\u624B \u00B7 ").concat(m, ":").concat(s);
+        $('dw-sub').textContent = (st.kind === 'fc' ? "\u30D5\u30EA\u30FC\u30BB\u30EB #".concat(st.no) : 'ソリティア') + " \u306E\u52DD\u3061\u306F\u901A\u7B97".concat(D.wins[st.kind], "\u56DE\u76EE\u3060\u3088\u3002");
+        $('d-win').hidden = false;
+    }
+    $('t-fc').addEventListener('click', function () { return setGame('fc'); });
+    $('t-kl').addEventListener('click', function () { return setGame('kl'); });
+    $('b-undo').addEventListener('click', function () {
+        if (busy || !H.length)
+            return;
+        var secs = st.secs, wasWon = st.won;
+        st = JSON.parse(H.pop());
+        st.secs = secs;
+        if (wasWon && !st.won)
+            D.wins[st.kind] = Math.max(0, D.wins[st.kind] - 1);
+        D[D.cur] = st;
+        sel = null;
+        save();
+        render();
+    });
+    $('b-new').addEventListener('click', function () { if (st.moves > 0 && !st.won)
+        $('d-new').hidden = false;
+    else
+        newGame(); });
+    $('dn-no').addEventListener('click', function () { $('d-new').hidden = true; });
+    $('dn-yes').addEventListener('click', function () { $('d-new').hidden = true; newGame(); });
+    $('dw-close').addEventListener('click', function () { $('d-win').hidden = true; });
+    $('dw-next').addEventListener('click', function () { $('d-win').hidden = true; newGame(); });
+    function syncSet() {
+        $('dr-1').setAttribute('aria-selected', D.prefs.draw === 1);
+        $('dr-3').setAttribute('aria-selected', D.prefs.draw === 3);
+        $('o-auto').checked = D.prefs.auto;
+        $('o-wins').textContent = "\u52DD\u3063\u305F\u56DE\u6570\uFF1A\u30D5\u30EA\u30FC\u30BB\u30EB ".concat(D.wins.fc, "\u56DE \u30FB \u30BD\u30EA\u30C6\u30A3\u30A2 ").concat(D.wins.kl, "\u56DE");
+    }
+    $('b-set').addEventListener('click', function () { syncSet(); $('d-set').hidden = false; });
+    $('ds-close').addEventListener('click', function () { $('d-set').hidden = true; });
+    var setDraw = function (n) { D.prefs.draw = n; if (D.kl)
+        D.kl.draw = n; syncSet(); save(); render(); };
+    $('dr-1').addEventListener('click', function () { return setDraw(1); });
+    $('dr-3').addEventListener('click', function () { return setDraw(3); });
+    $('o-auto').addEventListener('change', function (e) { D.prefs.auto = e.target.checked; save(); if (D.prefs.auto && !busy)
+        after(); });
+    $('o-deal').addEventListener('click', function () {
+        var n = Math.floor(+$('o-no').value);
+        if (!(n >= 1 && n <= 1000000)) {
+            toast('1〜1000000の番号を入れてね');
+            return;
+        }
+        $('d-set').hidden = true;
+        D.cur = 'fc';
+        newGame(n);
+    });
+    document.querySelectorAll('.ov').forEach(function (o) { return o.addEventListener('click', function (e) { if (e.target === o)
+        o.hidden = true; }); });
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape')
+            document.querySelectorAll('.ov').forEach(function (o) { return o.hidden = true; });
+        if ((e.metaKey || e.ctrlKey) && e.key === 'z') {
+            e.preventDefault();
+            $('b-undo').click();
+        }
+    });
+    var tick = 0;
+    setInterval(function () {
+        if (!st || document.hidden || st.won || !st.moves)
+            return;
+        st.secs++;
+        showInfo();
+        if (++tick % 5 === 0)
+            save();
+    }, 1000);
+    document.addEventListener('visibilitychange', function () { if (document.hidden)
+        save(); });
+    if (window.ResizeObserver) {
+        var ro = new ResizeObserver(function () { return st && render(); });
+        ro.observe(board);
+    }
+    else {
+        var rr_1 = function () { return st && render(); };
+        window.addEventListener('resize', rr_1);
+        window.addEventListener('orientationchange', function () { return setTimeout(rr_1, 300); });
+    }
+    function start(d) {
+        D = (d && d.fc && d.hist) ? d : (load() || fresh());
+        D.prefs = Object.assign({ draw: 1, auto: true }, D.prefs);
+        D.wins = Object.assign({ fc: 0, kl: 0 }, D.wins);
+        D.hist = Object.assign({ fc: [], kl: [] }, D.hist);
+        if (!els.length)
+            makeCards();
+        setGame(D.cur === 'kl' ? 'kl' : 'fc');
+    }
+    start({});
+    if ('serviceWorker' in navigator && location.protocol === 'https:')
+        navigator.serviceWorker.register('sw.js').catch(function () { });
+})();
 </script>
 </body>
 </html>
