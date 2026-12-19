@@ -1,5 +1,5 @@
 // オフライン用：ゲームのファイルを端末に保存して、電波がなくても開けるようにする
-const VERSION = 'v2';
+const VERSION = 'v3';
 const CACHE = 'cardtable-' + VERSION;
 const FILES = [
   './',
