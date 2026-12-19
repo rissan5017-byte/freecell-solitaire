@@ -2,21 +2,25 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#11603f">
 <title>フリーセルとソリティア</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
+<meta name="apple-mobile-web-app-title" content="トランプ">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" type="image/png" href="icons/icon-192.png">
+<link rel="preload" href="fonts/barlow-condensed-700.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+@font-face{font-family:"Barlow Condensed";font-style:normal;font-weight:700;font-display:swap;src:url(fonts/barlow-condensed-700.woff2) format("woff2")}
 :root{color-scheme:light dark;--felt:light-dark(#11603f,#0b3f2a);--felt2:light-dark(#0c4d32,#072d1e);--bar:light-dark(#0a4029,#06261a);--ink:#f4f7f2;--dim:rgba(244,247,242,.72);--face:light-dark(#ffffff,#eceae2);--blk:#1b1d22;--red:#cf2638;--acc:#ffd23f;--back:#a3263a}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0}
 body{background:var(--felt);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP",system-ui,sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 #app{height:100%;display:flex;flex-direction:column;max-width:900px;margin:0 auto}
-header{display:flex;align-items:center;gap:10px;padding:8px max(12px,env(safe-area-inset-left,0px)) 6px max(12px,env(safe-area-inset-right,0px))}
+header{display:flex;align-items:center;gap:10px;padding:max(8px,env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-left,0px)) 6px max(12px,env(safe-area-inset-right,0px))}
 .seg{display:flex;background:rgba(0,0,0,.25);border-radius:12px;padding:3px;flex:none}
 .seg button{border:0;background:none;color:var(--dim);font:600 15px/1 inherit;font-family:inherit;padding:0 14px;height:38px;border-radius:9px;cursor:pointer}
 .seg button[aria-selected=true]{background:var(--ink);color:#0b3f2a}
@@ -574,6 +578,7 @@ function start(d) {
   setGame(D.cur === 'kl' ? 'kl' : 'fc');
 }
 start({});
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 </script>
 </body>
